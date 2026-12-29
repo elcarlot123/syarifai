@@ -44,8 +44,10 @@ class ProvisioningGateApi(
                 put("adminLabel", adminLabel)
             }.toString()
 
+            val timestamp = (System.currentTimeMillis() / 1000L).toString()
             val request = Request.Builder()
                 .url("$baseUrl/admin/verify-hmac")
+                .header("X-HMAC-Timestamp", timestamp)
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
 
