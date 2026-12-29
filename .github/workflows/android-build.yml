@@ -8,6 +8,7 @@ on:
       - fix/security-voucher-chat-feature-audit
     paths:
       - "app/**"
+      - "worker/**"
       - "gradle/**"
       - "*.gradle"
       - "*.gradle.kts"
