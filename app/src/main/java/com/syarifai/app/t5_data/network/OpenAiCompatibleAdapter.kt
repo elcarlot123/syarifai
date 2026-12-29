@@ -9,6 +9,7 @@ import com.syarifai.app.t4_domain.model.MessageRole
 import com.syarifai.app.t4_domain.model.ProviderModelInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,7 +35,7 @@ class OpenAiCompatibleAdapter(
 
     private fun endpoint(baseUrl: String, path: String): String {
         val url = baseUrl.trim().trimEnd('/')
-        val parsed = okhttp3.HttpUrl.Companion.toHttpUrlOrNull(url)
+        val parsed = url.toHttpUrlOrNull()
             ?: throw ChatRequestFailure.InvalidProviderUrl()
         if (parsed.scheme != "https") throw ChatRequestFailure.InvalidProviderUrl()
         return "$url/$path"
