@@ -94,3 +94,17 @@ export function sellerPrefixMatches(
   return typeof requestedPrefix === "string" &&
     requestedPrefix.trim().toUpperCase() === session.sellerPrefix.toUpperCase();
 }
+
+export async function authorizeAdminRequest(
+  request: Request,
+  env: Env,
+  requestedPrefix?: unknown,
+  now = Date.now()
+): Promise<{ status: 200 | 401 | 403; session: AdminSession | null }> {
+  const session = await requireAdminSession(request, env, now);
+  if (!session) return { status: 401, session: null };
+  if (requestedPrefix !== undefined && !sellerPrefixMatches(requestedPrefix, session)) {
+    return { status: 403, session: null };
+  }
+  return { status: 200, session };
+}

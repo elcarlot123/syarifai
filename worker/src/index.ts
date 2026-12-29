@@ -1,5 +1,5 @@
 import { generateSellerPrefix4, verifyChallengeNonceHmac } from "./hmac";
-import { createAdminSession, requireAdminSession, revokeAdminSession, sellerPrefixMatches } from "./admin-session";
+import { authorizeAdminRequest, createAdminSession, requireAdminSession, revokeAdminSession } from "./admin-session";
 import { createBoundVoucher, Env, redeemBoundVoucher } from "./voucher";
 
 function json(data: unknown, status = 200): Response {
@@ -113,11 +113,14 @@ export default {
 
       if (path === "/admin/vouchers/generate" && request.method === "POST") {
         const body = await request.json<any>();
-        if (!sellerPrefixMatches(body.sellerPrefix, adminSession!)) {
-          return json({ ok: false, error: "Seller prefix tidak cocok dengan sesi admin." }, 403);
+        const authorization = await authorizeAdminRequest(request, env, body.sellerPrefix);
+        if (authorization.status !== 200 || !authorization.session) {
+          return json({ ok: false, error: authorization.status === 401
+            ? "Sesi admin tidak valid atau kedaluwarsa."
+            : "Seller prefix tidak cocok dengan sesi admin." }, authorization.status);
         }
         const voucher = await createBoundVoucher(env.DB, {
-          sellerPrefix: adminSession!.sellerPrefix,
+          sellerPrefix: authorization.session.sellerPrefix,
           packageId: body.packageId,
           boundUsername: body.boundUsername,
           boundDeviceId: body.boundDeviceId,
