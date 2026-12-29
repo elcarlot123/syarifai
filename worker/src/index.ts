@@ -6,9 +6,11 @@ function json(data: unknown, status = 200): Response {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
       "access-control-allow-origin": "*",
       "access-control-allow-methods": "GET,POST,OPTIONS",
-      "access-control-allow-headers": "content-type,authorization",
+      "access-control-allow-headers":
+        "content-type,authorization,x-hmac-timestamp",
     },
   });
 }
@@ -26,55 +28,97 @@ export default {
         return json({ ok: true, service: "syarif-ai-provisioning" });
       }
 
-      // 2. Verifikasi Admin HMAC (challenge:nonce tanpa ikat device_id) -> terbitkan prefix 4 karakter penjual
+      // 2. Admin HMAC verification.
+      // HMAC payload remains challenge:nonce; timestamp is checked separately.
+      // No device_id is included in the HMAC payload.
       if (path === "/admin/verify-hmac" && request.method === "POST") {
         const body = await request.json<any>();
         const { challenge, nonce, signature, adminLabel } = body;
+        const timestamp = request.headers.get("X-HMAC-Timestamp") || "";
 
         const valid = await verifyChallengeNonceHmac(
           env.HMAC_MASTER_SECRET,
           challenge,
           nonce,
-          signature
+          signature,
+          timestamp
         );
 
         if (!valid) {
-          return json({ ok: false, error: "Signature HMAC challenge:nonce tidak valid." }, 401);
+          return json({
+            ok: false,
+            error: "Signature HMAC challenge:nonce tidak valid atau timestamp kedaluwarsa.",
+          }, 401);
         }
 
-        const existingNonce = await env.DB
-          .prepare(`SELECT nonce FROM hmac_challenges WHERE nonce = ?`)
-          .bind(nonce)
-          .first();
-
-        if (existingNonce) {
-          return json({ ok: false, error: "Nonce sudah pernah digunakan (replay rejected)." }, 409);
-        }
-
+        // Atomic replay reservation: nonce is the existing PRIMARY KEY.
+        // INSERT OR IGNORE ensures concurrent requests cannot both pass.
         const now = Date.now();
-        await env.DB
-          .prepare(`INSERT INTO hmac_challenges (nonce, challenge, used_at) VALUES (?, ?, ?)`)
-          .bind(nonce, challenge, now)
+        const nonceKey = String(nonce).trim();
+
+        const reservation = await env.DB
+          .prepare(
+            `INSERT OR IGNORE INTO hmac_challenges
+              (nonce, challenge, used_at)
+             VALUES (?, ?, ?)`
+          )
+          .bind(nonceKey, String(challenge).trim(), now)
           .run();
 
-        // Generate prefix unik 4 karakter penjual
+        if (!reservation.success) {
+          return json({
+            ok: false,
+            error: "Database verifikasi HMAC tidak tersedia.",
+          }, 503);
+        }
+
+        if (reservation.meta.changes !== 1) {
+          return json({
+            ok: false,
+            error: "Nonce sudah pernah digunakan (replay rejected).",
+          }, 409);
+        }
+
+        // Generate unique 4-character seller prefix.
         let prefix = generateSellerPrefix4();
+        let uniquePrefixFound = false;
+
         for (let i = 0; i < 8; i++) {
           const exists = await env.DB
             .prepare(`SELECT seller_prefix FROM sellers WHERE seller_prefix = ?`)
             .bind(prefix)
             .first();
-          if (!exists) break;
+
+          if (!exists) {
+            uniquePrefixFound = true;
+            break;
+          }
           prefix = generateSellerPrefix4();
+        }
+
+        if (!uniquePrefixFound) {
+          return json({
+            ok: false,
+            error: "Tidak dapat menghasilkan seller prefix unik.",
+          }, 503);
         }
 
         const sellerId = crypto.randomUUID();
         await env.DB
           .prepare(
-            `INSERT INTO sellers (id, admin_label, seller_prefix, hmac_verified_at, created_at)
+            `INSERT INTO sellers
+              (id, admin_label, seller_prefix, hmac_verified_at, created_at)
              VALUES (?, ?, ?, ?, ?)`
           )
-          .bind(sellerId, adminLabel || "Admin", prefix, now, now)
+          .bind(
+            sellerId,
+            typeof adminLabel === "string" && adminLabel.trim()
+              ? adminLabel.trim().slice(0, 80)
+              : "Admin",
+            prefix,
+            now,
+            now
+          )
           .run();
 
         return json({
@@ -87,15 +131,21 @@ export default {
         });
       }
 
-      // 3. List paket voucher aktif
+      // 3. List active voucher packages.
       if (path === "/packages" && request.method === "GET") {
         const rows = await env.DB
-          .prepare(`SELECT * FROM voucher_packages WHERE active = 1 ORDER BY price_idr ASC`)
+          .prepare(
+            `SELECT * FROM voucher_packages
+             WHERE active = 1
+             ORDER BY price_idr ASC`
+          )
           .all();
+
         return json({ ok: true, packages: rows.results || [] });
       }
 
-      // 4. Generate voucher terkunci username + device_id
+      // 4. Generate voucher locked to username + device_id.
+      // Existing voucher behavior is intentionally unchanged.
       if (path === "/admin/vouchers/generate" && request.method === "POST") {
         const body = await request.json<any>();
         const voucher = await createBoundVoucher(env.DB, {
@@ -109,7 +159,7 @@ export default {
         return json({ ok: true, voucher });
       }
 
-      // 5. Aktivasi / redeem voucher user
+      // 5. Voucher activation / redemption.
       if (path === "/vouchers/redeem" && request.method === "POST") {
         const body = await request.json<any>();
         const result = await redeemBoundVoucher(
@@ -124,7 +174,11 @@ export default {
 
       return json({ ok: false, error: "Endpoint tidak ditemukan." }, 404);
     } catch (err: any) {
-      return json({ ok: false, error: err?.message || "Internal server error" }, 500);
+      console.error("Worker request failed:", err?.message || "Unknown error");
+      return json({
+        ok: false,
+        error: "Internal server error.",
+      }, 500);
     }
   },
 };
