@@ -12,7 +12,10 @@ import com.syarifai.app.t4_domain.model.MessageRole
 import com.syarifai.app.t4_domain.model.ProviderModelInfo
 import com.syarifai.app.t4_domain.policy.ChatLockPolicy
 import com.syarifai.app.t4_domain.policy.ChatLockState
-import com.syarifai.app.t5_data.network.DirectByokClient
+import com.syarifai.app.t5_data.network.OpenAiCompatibleAdapter
+import com.syarifai.app.t5_data.network.ProviderConfig
+import com.syarifai.app.t5_data.network.ModelCapabilityRegistry
+import com.syarifai.app.t4_domain.model.ModelCapabilities
 import com.syarifai.app.t5_data.network.ProviderModelFetcher
 import com.syarifai.app.t5_data.network.ProvisioningGateApi
 import com.syarifai.app.t5_data.security.AdminSessionStore
@@ -33,7 +36,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val chatRepo = ChatRepository(app)
     private val voucherStore = VoucherPrefsStore(app)
     private val adminStore = AdminSessionStore(app)
-    private val byokClient = DirectByokClient()
+    private val capabilityRegistry = ModelCapabilityRegistry()
+    private val byokClient = OpenAiCompatibleAdapter(app.contentResolver)
     private val modelFetcher = ProviderModelFetcher()
     private val provisioningApi = ProvisioningGateApi()
 
@@ -108,14 +112,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sendMessage(text: String) {
         val clean = text.trim()
-        if (clean.isEmpty() || _isSending.value) return
+        val selectedAttachments = _pendingAttachments.value
+        if ((clean.isEmpty() && selectedAttachments.isEmpty()) || _isSending.value) return
         if (lockState.value is ChatLockState.Locked) return
 
         val userMsg = ChatMessage(
             id = UUID.randomUUID().toString(),
             role = MessageRole.USER,
             content = clean,
-            attachments = _pendingAttachments.value
+            attachments = selectedAttachments
         )
         val updated = _currentSession.value.copy(
             title = if (_currentSession.value.messages.isEmpty()) clean.take(28) else _currentSession.value.title,
@@ -123,31 +128,56 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             updatedAtMs = System.currentTimeMillis()
         )
         _currentSession.value = updated
-        _pendingAttachments.value = emptyList()
         _isSending.value = true
 
         viewModelScope.launch {
-            val admin = adminStore.stateFlow.first()
-            val replyResult = byokClient.sendChatCompletion(
-                baseUrl = admin.baseUrl,
-                apiKey = admin.apiKey,
-                modelId = updated.modelId,
-                maxTokens = admin.tokenLimit,
-                history = updated.messages
-            )
-            val assistantText = replyResult.getOrElse { "Error: ${it.message}" }
-            val assistantMsg = ChatMessage(
-                id = UUID.randomUUID().toString(),
-                role = MessageRole.ASSISTANT,
-                content = assistantText
-            )
-            val finalSession = updated.copy(
-                messages = updated.messages + assistantMsg,
-                updatedAtMs = System.currentTimeMillis()
-            )
-            _currentSession.value = finalSession
-            chatRepo.saveSession(finalSession)
-            _isSending.value = false
+            try {
+                // Save user content before network I/O so interruption cannot lose the message.
+                chatRepo.saveSession(updated)
+                val admin = adminStore.stateFlow.first()
+                // Unknown models are text-only until capabilities are explicitly verified.
+                val capabilities = capabilityRegistry.get("openai-compatible", updated.modelId)
+                    ?: ModelCapabilities(supportsText = true)
+                val replyResult = byokClient.send(
+                    config = ProviderConfig(
+                        baseUrl = admin.baseUrl,
+                        apiKey = admin.apiKey,
+                        modelId = updated.modelId,
+                        maxTokens = admin.tokenLimit
+                    ),
+                    history = updated.messages,
+                    capabilities = capabilities
+                )
+                replyResult.fold(
+                    onSuccess = { assistantText ->
+                        val finalSession = updated.copy(
+                            messages = updated.messages + ChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                role = MessageRole.ASSISTANT,
+                                content = assistantText
+                            ),
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                        _currentSession.value = finalSession
+                        chatRepo.saveSession(finalSession)
+                        _pendingAttachments.value = emptyList()
+                    },
+                    onFailure = { error ->
+                        val failed = updated.copy(
+                            messages = updated.messages + ChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                role = MessageRole.ASSISTANT,
+                                content = "Pengiriman gagal: ${error.message ?: "kesalahan tidak diketahui"}. Lampiran tetap tersedia untuk dicoba kembali."
+                            ),
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                        _currentSession.value = failed
+                        chatRepo.saveSession(failed)
+                    }
+                )
+            } finally {
+                _isSending.value = false
+            }
         }
     }
 
