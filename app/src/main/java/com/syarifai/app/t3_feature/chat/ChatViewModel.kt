@@ -1,0 +1,195 @@
+package com.syarifai.app.t3_feature.chat
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.syarifai.app.t1_entry.SyarifAiApp
+import com.syarifai.app.t4_domain.model.ActiveEntitlement
+import com.syarifai.app.t4_domain.model.ChatAttachment
+import com.syarifai.app.t4_domain.model.ChatMessage
+import com.syarifai.app.t4_domain.model.ChatSession
+import com.syarifai.app.t4_domain.model.MessageRole
+import com.syarifai.app.t4_domain.model.ProviderModelInfo
+import com.syarifai.app.t4_domain.policy.ChatLockPolicy
+import com.syarifai.app.t4_domain.policy.ChatLockState
+import com.syarifai.app.t5_data.network.DirectByokClient
+import com.syarifai.app.t5_data.network.ProviderModelFetcher
+import com.syarifai.app.t5_data.network.ProvisioningGateApi
+import com.syarifai.app.t5_data.security.AdminSessionStore
+import com.syarifai.app.t5_data.storage.ChatRepository
+import com.syarifai.app.t5_data.storage.VoucherPrefsStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+class ChatViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val chatRepo = ChatRepository(app)
+    private val voucherStore = VoucherPrefsStore(app)
+    private val adminStore = AdminSessionStore(app)
+    private val byokClient = DirectByokClient()
+    private val modelFetcher = ProviderModelFetcher()
+    private val provisioningApi = ProvisioningGateApi()
+
+    val sessions: StateFlow<List<ChatSession>> = chatRepo.sessionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val entitlement: StateFlow<ActiveEntitlement> = voucherStore.entitlementFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ActiveEntitlement())
+
+    val lockState: StateFlow<ChatLockState> = entitlement
+        .map { ChatLockPolicy.evaluate(it) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            ChatLockState.Locked("Memeriksa status voucher...")
+        )
+
+    private val _currentSession = MutableStateFlow(
+        ChatSession(id = UUID.randomUUID().toString(), title = "Chat Baru")
+    )
+    val currentSession: StateFlow<ChatSession> = _currentSession.asStateFlow()
+
+    private val _pendingAttachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
+    val pendingAttachments: StateFlow<List<ChatAttachment>> = _pendingAttachments.asStateFlow()
+
+    private val _models = MutableStateFlow<List<ProviderModelInfo>>(
+        listOf(ProviderModelInfo("gpt-4o-mini", "gpt-4o-mini"))
+    )
+    val models: StateFlow<List<ProviderModelInfo>> = _models.asStateFlow()
+
+    private val _isSending = MutableStateFlow(false)
+    val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
+
+    private val _activationStatus = MutableStateFlow("")
+    val activationStatus: StateFlow<String> = _activationStatus.asStateFlow()
+
+    fun refreshModels() {
+        viewModelScope.launch {
+            val admin = adminStore.stateFlow.first()
+            if (admin.apiKey.isBlank()) return@launch
+            modelFetcher.fetchModels(admin.baseUrl, admin.apiKey)
+                .onSuccess { if (it.isNotEmpty()) _models.value = it }
+        }
+    }
+
+    fun selectModel(modelId: String) {
+        _currentSession.value = _currentSession.value.copy(modelId = modelId)
+    }
+
+    fun startNewChat(temporary: Boolean = false) {
+        _currentSession.value = ChatSession(
+            id = UUID.randomUUID().toString(),
+            title = if (temporary) "Chat Sementara" else "Chat Baru",
+            isTemporary = temporary,
+            modelId = _currentSession.value.modelId
+        )
+        _pendingAttachments.value = emptyList()
+    }
+
+    fun openSession(sessionId: String) {
+        val found = sessions.value.firstOrNull { it.id == sessionId } ?: return
+        _currentSession.value = found
+    }
+
+    fun addAttachment(attachment: ChatAttachment) {
+        _pendingAttachments.value = _pendingAttachments.value + attachment
+    }
+
+    fun removeAttachment(id: String) {
+        _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+    }
+
+    fun sendMessage(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || _isSending.value) return
+        if (lockState.value is ChatLockState.Locked) return
+
+        val userMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = MessageRole.USER,
+            content = clean,
+            attachments = _pendingAttachments.value
+        )
+        val updated = _currentSession.value.copy(
+            title = if (_currentSession.value.messages.isEmpty()) clean.take(28) else _currentSession.value.title,
+            messages = _currentSession.value.messages + userMsg,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        _currentSession.value = updated
+        _pendingAttachments.value = emptyList()
+        _isSending.value = true
+
+        viewModelScope.launch {
+            val admin = adminStore.stateFlow.first()
+            val replyResult = byokClient.sendChatCompletion(
+                baseUrl = admin.baseUrl,
+                apiKey = admin.apiKey,
+                modelId = updated.modelId,
+                maxTokens = admin.tokenLimit,
+                history = updated.messages
+            )
+            val assistantText = replyResult.getOrElse { "Error: ${it.message}" }
+            val assistantMsg = ChatMessage(
+                id = UUID.randomUUID().toString(),
+                role = MessageRole.ASSISTANT,
+                content = assistantText
+            )
+            val finalSession = updated.copy(
+                messages = updated.messages + assistantMsg,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            _currentSession.value = finalSession
+            chatRepo.saveSession(finalSession)
+            _isSending.value = false
+        }
+    }
+
+    fun togglePinCurrent() {
+        val id = _currentSession.value.id
+        _currentSession.value = _currentSession.value.copy(isPinned = !_currentSession.value.isPinned)
+        viewModelScope.launch { chatRepo.togglePin(id) }
+    }
+
+    fun toggleArchiveCurrent() {
+        val id = _currentSession.value.id
+        viewModelScope.launch { chatRepo.toggleArchive(id) }
+    }
+
+    fun exportCurrentAsText(): String = chatRepo.exportSessionAsText(_currentSession.value)
+
+    fun activateVoucher(username: String, code: String) {
+        viewModelScope.launch {
+            val current = voucherStore.entitlementFlow.first()
+            val deviceId = SyarifAiApp.instance.deviceId
+            val resp = provisioningApi.redeemVoucher(
+                code = code,
+                username = username,
+                deviceId = deviceId,
+                currentExpiresAtMs = current.expiresAtMs
+            )
+            if (resp.ok) {
+                voucherStore.saveEntitlement(
+                    current.copy(
+                        username = username.trim(),
+                        deviceId = deviceId,
+                        sellerPrefix = resp.sellerPrefix,
+                        expiresAtMs = resp.newExpiresAtMs,
+                        remainingTokens = current.remainingTokens + resp.tokenQuotaAdded,
+                        redeemedVoucherCodes = current.redeemedVoucherCodes + code.trim().uppercase(),
+                        isRevoked = false
+                    )
+                )
+                _activationStatus.value = "Voucher aktif! +${resp.durationDaysAdded} hari, +${resp.tokenQuotaAdded} token."
+            } else {
+                _activationStatus.value = resp.error
+            }
+        }
+    }
+}

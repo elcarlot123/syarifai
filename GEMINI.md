@@ -1,18 +1,22 @@
-# Panduan Arsitektur & Standar Kode - ELMUSIK
+# Syarif Ai — Engineering Manifest & Rules
 
-## 1. Spesifikasi Inti Aplikasi
-- **Nama Aplikasi:** ELMUSIK
-- **Package Name:** `com.elmusik.player`
-- **Tipe:** Aplikasi Pemutar Musik Offline Native Android (100% Tanpa Internet)
-- **Tech Stack:** Kotlin, Jetpack Compose, Material 3 Expressive, AndroidX Media3 (ExoPlayer), Room Database, Coroutines/Flow.
+## 1. Identity & Stack
+- **Project**: `Syarif Ai` (repo: `syarif_ai`, package: `com.syarifai.app`)
+- **Platform**: Full Native Android (Kotlin, Jetpack Compose, Material 3)
+- **Toolchain**: JDK 21 (`jvmToolchain(21)`)
+- **Architecture**: Client-Direct BYOK (Bring Your Own Key) + Remote Auth/Provisioning Gate (Cloudflare Worker + D1)
 
-## 2. Aturan Aset Visual Wajib
-- **Logo Utama:** `app/src/main/res/drawable/ic_logo_elmusik.png` (diolah dari master 1024x1024 px 72 DPI).
-- **Background Beranda:** `app/src/main/res/drawable-xxhdpi/bg_home_elmusik.png` (ukuran 1080x2400 px, rasio 9:20, 480 DPI).
-- Gunakan `ContentScale.Crop` pada `HomeBackgroundLayer.kt` beserta lapisan gradasi transparan agar teks Material 3 tetap terbaca jelas di atas background `bg_home_elmusik.png`.
+## 2. Strict 5-Tier Package Rules
+1. `t1_entry`: Application class, MainActivity, DI/init entrypoints.
+2. `t2_navigation`: Route definitions and `NavHost` graph wiring.
+3. `t3_feature`: UI screens, Compose components, and ViewModels (`chat`, `drawer`, `settings`).
+4. `t4_domain`: Pure domain models and business policies (no Android/Framework deps).
+5. `t5_data`: Network clients, security stores, local storage, and theme engine.
 
-## 3. Aturan Struktur & Pemisahan File
-- Dilarang menggabungkan UI (`*Screen.kt`), logika (`*ViewModel.kt`), dan state (`*UiState.kt`) dalam satu file.
-- Semua penamaan file Kotlin wajib `PascalCase.kt`.
-- Semua penamaan resource di folder `res/` wajib `snake_case`.
-- Jangan pernah menambahkan library jaringan/internet (seperti Retrofit atau OkHttp) karena ELMUSIK adalah aplikasi murni offline.
+- **Single Responsibility**: 1 file = 1 clear responsibility.
+- **No AI Proxy**: Cloudflare Worker strictly handles admin, tenants, vouchers, 4-char seller prefix, and HMAC `challenge:nonce` verification. All AI completions go directly from the Android client to the configured provider endpoint.
+
+## 3. Manual Assets & Secrets
+- `app/src/main/res/drawable/logo.png` (manual asset)
+- `ADMIN_UNLOCK_PASSWORD` (injected via `local.properties` -> `BuildConfig` or secret manager)
+- Cloudflare Worker secrets (`HMAC_MASTER_SECRET`, D1 binding `DB`)

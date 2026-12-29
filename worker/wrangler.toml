@@ -1,0 +1,9 @@
+name = "syarif-ai-provisioning"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+​[[d1_databases]]
+binding = "DB"
+database_name = "syarif_ai_db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+​[vars]
+ENVIRONMENT = "production"
