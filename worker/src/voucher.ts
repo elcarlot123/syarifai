@@ -135,9 +135,9 @@ export async function redeemBoundVoucher(
   const newExpiresAt = baseExpiry + row.duration_days * DAY_MS;
 
   const claimed = await db.prepare(
-    `UPDATE vouchers SET status = 'USED', redeemed_at = ?
+    `UPDATE vouchers SET status = 'USED', redeemed_at = ?, expires_at = ?
       WHERE code = ? AND status = 'UNUSED' AND expires_at > ?`
-  ).bind(now, normalizedCode, now).run();
+  ).bind(now, newExpiresAt, normalizedCode, now).run();
 
   if (!claimed.success || claimed.meta.changes !== 1) {
     // Another request may have won the atomic claim; replay through receipt.
@@ -153,15 +153,6 @@ export async function redeemBoundVoucher(
       durationDaysAdded: replay.duration_days, tokenQuotaAdded: replay.token_quota,
       redeemedAt: replay.redeemed_at, newExpiresAt: replay.expires_at, replay: true
     };
-  }
-
-  // Persist the granted expiry in the receipt for deterministic retries.
-  const saved = await db.prepare(
-    `UPDATE vouchers SET expires_at = ? WHERE code = ? AND status = 'USED'`
-  ).bind(newExpiresAt, normalizedCode).run();
-
-  if (!saved.success || saved.meta.changes !== 1) {
-    return { ok: false, error: "Voucher berhasil diklaim tetapi receipt gagal disimpan; perlu rekonsiliasi." };
   }
 
   return {
