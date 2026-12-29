@@ -14,10 +14,6 @@ val localProperties = Properties().apply {
     }
 }
 
-val adminUnlockPassword: String = localProperties.getProperty("ADMIN_UNLOCK_PASSWORD")
-    ?: System.getenv("ADMIN_UNLOCK_PASSWORD")
-    ?: ""
-
 val provisioningBaseUrl: String = localProperties.getProperty("PROVISIONING_BASE_URL")
     ?: System.getenv("PROVISIONING_BASE_URL")
     ?: "https://provisioning.syarifai.workers.dev"
@@ -35,7 +31,6 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "ADMIN_UNLOCK_PASSWORD", "\"$adminUnlockPassword\"")
         buildConfigField("String", "PROVISIONING_BASE_URL", "\"$provisioningBaseUrl\"")
     }
 
