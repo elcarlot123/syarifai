@@ -260,10 +260,10 @@ fun ChatScreen(
                     IconButton(
                         onClick = {
                             val toSend = input
-                            input = ""
                             vm.sendMessage(toSend)
+                            input = ""
                         },
-                        enabled = isUnlocked && input.isNotBlank()
+                        enabled = isUnlocked && (input.isNotBlank() || attachments.isNotEmpty())
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Kirim")
                     }
