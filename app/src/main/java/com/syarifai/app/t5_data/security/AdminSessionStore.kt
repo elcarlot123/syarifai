@@ -21,6 +21,7 @@ private val Context.adminSessionDataStore by preferencesDataStore(name = "syarif
 
 data class AdminSessionState(
     val isUnlocked: Boolean = false,
+    val expiresAtMs: Long = 0L,
     val sellerPrefix: String = "",
     val hmacVerified: Boolean = false,
     val baseUrl: String = "https://api.openai.com/v1",
@@ -80,6 +81,7 @@ class AdminSessionStore(private val context: Context) {
 
     private object Keys {
         val IS_UNLOCKED = booleanPreferencesKey("admin_unlocked")
+        val EXPIRES_AT = stringPreferencesKey("admin_session_expires_at")
         val SELLER_PREFIX = stringPreferencesKey("seller_prefix")
         val HMAC_VERIFIED = booleanPreferencesKey("hmac_verified")
         val BASE_URL = stringPreferencesKey("provider_base_url")
@@ -88,7 +90,9 @@ class AdminSessionStore(private val context: Context) {
 
     val stateFlow: Flow<AdminSessionState> = context.adminSessionDataStore.data.map { prefs ->
         AdminSessionState(
-            isUnlocked = prefs[Keys.IS_UNLOCKED] ?: false,
+            isUnlocked = (prefs[Keys.IS_UNLOCKED] ?: false) &&
+                (prefs[Keys.EXPIRES_AT]?.toLongOrNull() ?: 0L) > System.currentTimeMillis(),
+            expiresAtMs = prefs[Keys.EXPIRES_AT]?.toLongOrNull() ?: 0L,
             sellerPrefix = prefs[Keys.SELLER_PREFIX] ?: "",
             hmacVerified = prefs[Keys.HMAC_VERIFIED] ?: false,
             baseUrl = prefs[Keys.BASE_URL] ?: "https://api.openai.com/v1",
@@ -98,7 +102,12 @@ class AdminSessionStore(private val context: Context) {
     }
 
     suspend fun setUnlocked(unlocked: Boolean) {
-        context.adminSessionDataStore.edit { it[Keys.IS_UNLOCKED] = unlocked }
+        context.adminSessionDataStore.edit {
+            it[Keys.IS_UNLOCKED] = unlocked
+            it[Keys.EXPIRES_AT] = if (unlocked) {
+                (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000).toString()
+            } else "0"
+        }
     }
 
     suspend fun saveHmacSellerPrefix(prefix4: String) {
@@ -106,6 +115,7 @@ class AdminSessionStore(private val context: Context) {
             it[Keys.SELLER_PREFIX] = prefix4.uppercase().take(4)
             it[Keys.HMAC_VERIFIED] = true
             it[Keys.IS_UNLOCKED] = true
+            it[Keys.EXPIRES_AT] = (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000).toString()
         }
     }
 
