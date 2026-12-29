@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -109,7 +110,7 @@ class AdminSessionStore(private val context: Context) {
     }
 
     suspend fun saveProviderConfig(baseUrl: String, apiKey: String, tokenLimit: Int) {
-        val parsed = okhttp3.HttpUrl.Companion.toHttpUrlOrNull(baseUrl.trim())
+        val parsed = baseUrl.trim().toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Base URL tidak valid.")
         require(parsed.scheme == "https") { "Base URL wajib menggunakan HTTPS." }
         require(apiKey.isNotBlank()) { "API key wajib diisi." }
