@@ -1,28 +1,88 @@
-name: Deploy Worker
+name: Deploy Cloudflare Worker
+
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
     paths:
       - "worker/**"
+      - ".github/workflows/deploy-worker.yml"
+
+permissions:
+  contents: read
+
 jobs:
   deploy:
+    name: Deploy syarif-ai-provisioning
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: worker
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: "20"
-      - name: Init D1 schema
+          node-version: "22"
+
+      - name: Resolve D1 database ID and prepare Wrangler config
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler d1 execute syarif_ai_db --remote --file=./src/schema.sql
+        run: |
+          set -euo pipefail
+
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Actions secrets."
+            exit 1
+          fi
+
+          response="$(curl --fail-with-body --silent --show-error \
+            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            --header "Content-Type: application/json" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database")"
+
+          database_id="$(printf '%s' "$response" | jq -er '
+            [.result[] | select(.name == "syarif_ai_db") | .uuid]
+            | if length == 1 then .[0]
+              else error("Expected exactly one D1 database named syarif_ai_db")
+              end
+          ')"
+
+          export D1_DATABASE_ID="$database_id"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          config = Path("wrangler.toml")
+          text = config.read_text(encoding="utf-8").replace("\u200b", "")
+          database_id = os.environ["D1_DATABASE_ID"]
+
+          marker = 'database_id = "REPLACE_WITH_D1_DATABASE_ID"'
+          if marker in text:
+              text = text.replace(marker, f'database_id = "{database_id}"', 1)
+          else:
+              import re
+              text, count = re.subn(
+                  r'(database_id\s*=\s*")[^"]+(")',
+                  lambda match: match.group(1) + database_id + match.group(2),
+                  text,
+                  count=1,
+              )
+              if count != 1:
+                  raise SystemExit("Could not locate exactly one D1 database_id in wrangler.toml")
+
+          config.write_text(text, encoding="utf-8")
+          print("Resolved D1 binding for syarif_ai_db in the temporary runner workspace.")
+          PY
+
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
+        run: npx --yes wrangler@4 deploy
