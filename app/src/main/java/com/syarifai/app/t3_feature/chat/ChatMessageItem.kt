@@ -25,6 +25,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.syarifai.app.t4_domain.model.ChatMessage
 import com.syarifai.app.t4_domain.model.MessageRole
+import coil.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,10 +54,20 @@ fun ChatMessageItem(
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 if (message.attachments.isNotEmpty()) {
-                    Text(
-                        text = "Lampiran: ${message.attachments.joinToString { it.name }}",
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                    message.attachments.forEach { attachment ->
+                        if (attachment.mimeType.startsWith("image/")) {
+                            AsyncImage(
+                                model = attachment.uriString,
+                                contentDescription = "Lampiran ${attachment.name}",
+                                modifier = Modifier.fillMaxWidth().height(180.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "Dokumen: ${attachment.name} (${attachment.mimeType})",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                 }
                 // SelectionContainer hanya membungkus isi pesan agar timestamp tidak ikut ter-copy.
