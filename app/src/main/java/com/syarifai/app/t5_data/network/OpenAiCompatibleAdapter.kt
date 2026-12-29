@@ -81,6 +81,14 @@ class OpenAiCompatibleAdapter(
                 val imageAttachments = msg.attachments.filter {
                     it.mimeType.lowercase().startsWith("image/")
                 }
+                val unsupportedAttachments = msg.attachments.filterNot {
+                    it.mimeType.lowercase().startsWith("image/")
+                }
+                if (unsupportedAttachments.isNotEmpty()) {
+                    throw ChatRequestFailure.PayloadRejected(
+                        "Dokumen/audio belum memiliki extractor dan adapter payload aktif: ${unsupportedAttachments.first().name}"
+                    )
+                }
                 if (imageAttachments.isNotEmpty() && !capabilities.supportsImages) {
                     throw ChatRequestFailure.UnsupportedCapability("gambar/vision")
                 }
