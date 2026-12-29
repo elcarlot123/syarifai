@@ -37,8 +37,20 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${ANDROID_HOME:-}" || { echo "::error::ANDROID_HOME is not configured on the runner."; exit 1; }
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+
+          sdkmanager_path="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager_path" ]; then
+            sdkmanager_path="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager -perm -u+x 2>/dev/null | head -n 1)"
+          fi
+          if [ -z "$sdkmanager_path" ] || [ ! -x "$sdkmanager_path" ]; then
+            echo "::error::Android sdkmanager was not found under ANDROID_HOME."
+            exit 1
+          fi
+
+          # Hosted runners normally have licenses pre-accepted. Ignore only the
+          # license-pipe exit status; the actual package installation must pass.
+          yes | "$sdkmanager_path" --licenses >/dev/null || true
+          "$sdkmanager_path" --install "platforms;android-35" "build-tools;35.0.0"
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
