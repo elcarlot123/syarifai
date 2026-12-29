@@ -1,0 +1,23 @@
+# Gradle & Build
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local secrets & SDK paths
+local.properties
+*.keystore
+*.jks
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Cloudflare Worker / Node
+worker/node_modules/
+worker/.wrangler/
+worker/dist/
+.dev.vars
