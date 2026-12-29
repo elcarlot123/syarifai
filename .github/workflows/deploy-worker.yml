@@ -1,13 +1,8 @@
 name: Deploy Cloudflare Worker
 
 on:
+  # Production deployment is manual so a main push cannot deploy without approval.
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "worker/**"
-      - ".github/workflows/deploy-worker.yml"
 
 permissions:
   contents: read
