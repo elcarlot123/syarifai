@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Syarif AI</string>
+    <string name="app_name">Syarif Ai</string>
+    <string name="action_send">Kirim</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_activate">Aktifkan</string>
+    <string name="title_settings">Pengaturan Admin</string>
+    <string name="title_voucher_packages">Paket Voucher Manual</string>
+    <string name="voucher_locked_hint">Aktifkan voucher terlebih dahulu untuk mulai chat.</string>
 </resources>
