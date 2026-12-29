@@ -16,7 +16,6 @@ import com.syarifai.app.t5_data.network.OpenAiCompatibleAdapter
 import com.syarifai.app.t5_data.network.ProviderConfig
 import com.syarifai.app.t5_data.network.ModelCapabilityRegistry
 import com.syarifai.app.t4_domain.model.ModelCapabilities
-import com.syarifai.app.t5_data.network.ProviderModelFetcher
 import com.syarifai.app.t5_data.network.ProvisioningGateApi
 import com.syarifai.app.t5_data.security.AdminSessionStore
 import com.syarifai.app.t5_data.storage.ChatRepository
@@ -41,7 +40,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val adminStore = AdminSessionStore(app)
     private val capabilityRegistry = ModelCapabilityRegistry()
     private val byokClient = OpenAiCompatibleAdapter(app.contentResolver)
-    private val modelFetcher = ProviderModelFetcher()
     private val provisioningApi = ProvisioningGateApi()
 
     val sessions: StateFlow<List<ChatSession>> = chatRepo.sessionsFlow
@@ -81,8 +79,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val admin = adminStore.stateFlow.first()
             if (admin.apiKey.isBlank()) return@launch
-            modelFetcher.fetchModels(admin.baseUrl, admin.apiKey)
-                .onSuccess { if (it.isNotEmpty()) _models.value = it }
+            byokClient.fetchModels(
+                ProviderConfig(
+                    baseUrl = admin.baseUrl,
+                    apiKey = admin.apiKey,
+                    modelId = _currentSession.value.modelId,
+                    maxTokens = admin.tokenLimit
+                )
+            ).onSuccess { if (it.isNotEmpty()) _models.value = it }
         }
     }
 
