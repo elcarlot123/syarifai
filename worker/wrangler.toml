@@ -4,6 +4,6 @@ compatibility_date = "2024-12-01"
 ​[[d1_databases]]
 binding = "DB"
 database_name = "syarif_ai_db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "b367cef8-4e69-470d-a00f-2613313022ff"
 ​[vars]
 ENVIRONMENT = "production"
