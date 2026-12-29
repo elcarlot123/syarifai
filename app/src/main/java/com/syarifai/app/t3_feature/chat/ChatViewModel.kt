@@ -20,6 +20,8 @@ import com.syarifai.app.t5_data.network.ProviderModelFetcher
 import com.syarifai.app.t5_data.network.ProvisioningGateApi
 import com.syarifai.app.t5_data.security.AdminSessionStore
 import com.syarifai.app.t5_data.storage.ChatRepository
+import com.syarifai.app.t5_data.storage.AttachmentStorage
+import android.net.Uri
 import com.syarifai.app.t5_data.storage.VoucherPrefsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +36,7 @@ import java.util.UUID
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private val chatRepo = ChatRepository(app)
+    private val attachmentStorage = AttachmentStorage(app)
     private val voucherStore = VoucherPrefsStore(app)
     private val adminStore = AdminSessionStore(app)
     private val capabilityRegistry = ModelCapabilityRegistry()
@@ -103,11 +106,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addAttachment(attachment: ChatAttachment) {
-        _pendingAttachments.value = _pendingAttachments.value + attachment
+        runCatching {
+            attachmentStorage.import(Uri.parse(attachment.uriString), attachment.name)
+        }.onSuccess { stored ->
+            _pendingAttachments.value = _pendingAttachments.value + stored
+        }.onFailure {
+            _activationStatus.value = "Lampiran gagal diproses: ${it.message}"
+        }
     }
 
     fun removeAttachment(id: String) {
+        val removed = _pendingAttachments.value.firstOrNull { it.id == id }
         _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+        removed?.let(attachmentStorage::remove)
     }
 
     fun sendMessage(text: String) {
