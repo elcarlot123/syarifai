@@ -15,6 +15,9 @@ import com.syarifai.app.t4_domain.model.ProviderModelInfo
 import com.syarifai.app.t4_domain.policy.ChatLockPolicy
 import com.syarifai.app.t4_domain.policy.ChatLockState
 import com.syarifai.app.t5_data.network.OpenAiCompatibleAdapter
+import com.syarifai.app.t5_data.network.AnthropicMessagesAdapter
+import com.syarifai.app.t5_data.network.ProviderAdapter
+import com.syarifai.app.t5_data.security.ProviderFormat
 import com.syarifai.app.t5_data.network.ProviderConfig
 import com.syarifai.app.t5_data.network.ProvisioningGateApi
 import com.syarifai.app.t5_data.security.AdminSessionStore
@@ -41,7 +44,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val attachmentStorage = AttachmentStorage(app)
     private val voucherStore = VoucherPrefsStore(app)
     private val adminStore = AdminSessionStore(app)
-    private val byokClient = OpenAiCompatibleAdapter(app.contentResolver)
+    private val openAiAdapter: ProviderAdapter = OpenAiCompatibleAdapter(app.contentResolver)
+    private val anthropicAdapter: ProviderAdapter = AnthropicMessagesAdapter(app.contentResolver)
+    private fun adapterFor(format: ProviderFormat): ProviderAdapter = when (format) {
+        ProviderFormat.OPENAI_COMPATIBLE -> openAiAdapter
+        ProviderFormat.ANTHROPIC_MESSAGES -> anthropicAdapter
+    }
     private val provisioningApi = ProvisioningGateApi()
 
     val sessions: StateFlow<List<ChatSession>> = chatRepo.sessionsFlow
@@ -81,7 +89,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val admin = adminStore.stateFlow.first()
             if (admin.apiKey.isBlank()) return@launch
-            byokClient.fetchModels(
+            adapterFor(admin.providerFormat).fetchModels(
                 ProviderConfig(
                     baseUrl = admin.baseUrl,
                     apiKey = admin.apiKey,
@@ -170,7 +178,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // Unknown models are text-only until capabilities are explicitly verified.
                 val capabilities = ModelCapabilities(supportsText = true, supportsImages = admin.supportsImages, supportsDocuments = admin.supportsDocuments)
                 val requestHistory = prepareDocumentContext(ChatRetryPolicy.requestHistory(baseSession, messageId), capabilities)
-                val replyResult = byokClient.send(
+                val replyResult = adapterFor(admin.providerFormat).send(
                     config = ProviderConfig(
                         baseUrl = admin.baseUrl,
                         apiKey = admin.apiKey,
@@ -202,21 +210,35 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun prepareDocumentContext(history: List<ChatMessage>, capabilities: ModelCapabilities): List<ChatMessage> {
-        return history.map { message ->
-            if (message.role != MessageRole.USER) return@map message
-            val docs = message.attachments.filterNot { it.mimeType.lowercase().startsWith("image/") }
-            if (docs.isEmpty()) return@map message
-            if (!capabilities.supportsDocuments) throw IllegalStateException("Model aktif tidak mendukung dokumen: ${docs.first().name}")
-            val extracted = docs.map { attachment ->
-                val mime = attachment.mimeType.ifBlank { when { attachment.name.endsWith(".pdf", true) -> "application/pdf"; attachment.name.endsWith(".docx", true) -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; else -> "text/plain" } }
-                when (val result = DocumentTextExtractor.extractFromUri(getApplication(), Uri.parse(attachment.uriString), mime, attachment.name)) {
-                    is DocumentExtractResult.Success -> "[Dokumen: ${attachment.name}]\\n${result.text}"
-                    is DocumentExtractResult.Failure -> throw IllegalStateException(result.reason)
+    private suspend fun prepareDocumentContext(
+        history: List<ChatMessage>,
+        capabilities: ModelCapabilities
+    ): List<ChatMessage> = history.map { message ->
+        if (message.role != MessageRole.USER) return@map message
+        val docs = message.attachments.filterNot { it.mimeType.lowercase().startsWith("image/") }
+        if (docs.isEmpty()) return@map message
+        if (!capabilities.supportsDocuments) {
+            throw IllegalStateException("Model aktif tidak mendukung dokumen: ${docs.first().name}")
+        }
+        val extracted = docs.map { attachment ->
+            val mime = attachment.mimeType.ifBlank {
+                when {
+                    attachment.name.endsWith(".pdf", true) -> "application/pdf"
+                    attachment.name.endsWith(".docx", true) -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    else -> "text/plain"
                 }
             }
-            message.copy(content = (listOf(message.content).filter { it.isNotBlank() } + extracted).joinToString("\\n\\n"), attachments = message.attachments.filter { it.mimeType.lowercase().startsWith("image/") })
+            when (val result = DocumentTextExtractor.extractFromUri(
+                getApplication(), Uri.parse(attachment.uriString), mime, attachment.name
+            )) {
+                is DocumentExtractResult.Success -> attachment.name to result.text
+                is DocumentExtractResult.Failure -> throw IllegalStateException(result.reason)
+            }
         }
+        message.copy(
+            content = ProviderPayloadRules.composeDocumentPrompt(message.content, extracted),
+            attachments = message.attachments.filter { it.mimeType.lowercase().startsWith("image/") }
+        )
     }
 
     private suspend fun persistFailure(baseSession: ChatSession, messageId: String, reason: String?) {

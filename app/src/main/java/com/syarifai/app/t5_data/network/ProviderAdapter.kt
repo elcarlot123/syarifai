@@ -49,3 +49,21 @@ class ModelCapabilityRegistry {
     @Synchronized
     fun clear() = entries.clear()
 }
+
+/** Pure payload rules shared by adapters and unit tests. */
+object ProviderPayloadRules {
+    fun requireImageSupport(
+        attachments: List<com.syarifai.app.t4_domain.model.ChatAttachment>,
+        capabilities: ModelCapabilities
+    ) {
+        if (attachments.any { it.mimeType.lowercase().startsWith("image/") } && !capabilities.supportsImages) {
+            throw ChatRequestFailure.UnsupportedCapability("gambar/vision")
+        }
+    }
+
+    fun composeDocumentPrompt(original: String, documents: List<Pair<String, String>>): String {
+        if (documents.isEmpty()) return original
+        val sections = documents.map { (name, text) -> "[Dokumen: $name]\n$text" }
+        return (listOf(original).filter { it.isNotBlank() } + sections).joinToString("\n\n")
+    }
+}
