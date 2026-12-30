@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -41,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import android.content.pm.PackageManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.syarifai.app.t3_feature.drawer.DrawerContent
@@ -87,6 +91,27 @@ fun ChatScreen(
     var showAdminGate by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
+    var isListening by remember { mutableStateOf(false) }
+    var voiceError by remember { mutableStateOf<String?>(null) }
+
+    val voiceHelper = remember(context) {
+        VoiceInputHelper(
+            context = context,
+            onResult = { text -> input = text; voiceError = null },
+            onPartial = { text -> input = text },
+            onListeningChanged = { isListening = it },
+            onError = { message -> voiceError = message }
+        )
+    }
+    DisposableEffect(voiceHelper) {
+        onDispose { voiceHelper.destroy() }
+    }
+    val microphonePermission = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) voiceHelper.startListening()
+        else voiceError = "Izin mikrofon diperlukan untuk input suara."
+    }
 
     val importPickedUri: (Uri, String) -> Unit = { uri, fallbackName ->
         vm.addAttachment(
@@ -270,6 +295,9 @@ fun ChatScreen(
                 }
                 AttachmentBar(attachments = attachments, onRemove = vm::removeAttachment)
                 val isUnlocked = lockState is ChatLockState.Unlocked
+                if (voiceError != null) {
+                    Text(voiceError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -289,6 +317,29 @@ fun ChatScreen(
                         enabled = isUnlocked,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(
+                        onClick = {
+                            if (isListening) {
+                                voiceHelper.stopListening()
+                            } else if (!voiceHelper.isAvailable()) {
+                                voiceError = "Layanan pengenalan suara tidak tersedia di perangkat ini."
+                            } else if (androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                voiceError = null
+                                voiceHelper.startListening()
+                            } else {
+                                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        enabled = isUnlocked
+                    ) {
+                        Icon(
+                            if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
+                            contentDescription = if (isListening) "Hentikan input suara" else "Mulai input suara"
+                        )
+                    }
                     IconButton(
                         onClick = {
                             val toSend = input
