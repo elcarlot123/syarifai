@@ -2,10 +2,9 @@ package com.syarifai.app.t5_data.storage
 
 import android.content.Context
 import android.net.Uri
-import org.xmlpull.v1.XmlPullParserFactory
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -147,40 +146,41 @@ object DocumentTextExtractor {
     }
 
     private fun parseDocxXml(xmlBytes: ByteArray): String {
-        val sb = StringBuilder()
-        val factory = XmlPullParserFactory.newInstance().apply {
+        val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            setExpandEntityReferences(false)
         }
-        val parser = factory.newPullParser()
-        parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+        val document = factory.newDocumentBuilder()
+            .parse(ByteArrayInputStream(xmlBytes))
+        val paragraphs = document.getElementsByTagNameNS("*", "p")
+        val sb = StringBuilder()
 
-        var eventType = parser.eventType
-        var insideTextTag = false
+        for (i in 0 until paragraphs.length) {
+            val paragraph = paragraphs.item(i)
+            val textNodes = paragraph.childNodes
+            appendDocxTextNodes(paragraph, sb)
+            if (i < paragraphs.length - 1) sb.append('\\n')
+        }
+        return sb.toString()
+    }
 
-        while (eventType != XmlPullParser.END_DOCUMENT) {
-            when (eventType) {
-                XmlPullParser.START_TAG -> {
-                    when (parser.name) {
-                        "t" -> insideTextTag = true
-                        "tab" -> sb.append('\t')
-                        "br" -> sb.append('\n')
-                    }
-                }
-                XmlPullParser.TEXT -> {
-                    if (insideTextTag && !parser.text.isNullOrEmpty()) {
-                        sb.append(parser.text)
-                    }
-                }
-                XmlPullParser.END_TAG -> {
-                    when (parser.name) {
-                        "t" -> insideTextTag = false
-                        "p" -> sb.append('\n')
+    private fun appendDocxTextNodes(node: org.w3c.dom.Node, out: StringBuilder) {
+        if (node.nodeType == org.w3c.dom.Node.ELEMENT_NODE) {
+            when (node.localName ?: node.nodeName.substringAfter(':')) {
+                "t" -> out.append(node.textContent.orEmpty())
+                "tab" -> out.append('\\t')
+                "br" -> out.append('\\n')
+                else -> {
+                    val children = node.childNodes
+                    for (i in 0 until children.length) {
+                        appendDocxTextNodes(children.item(i), out)
                     }
                 }
             }
-            eventType = parser.next()
         }
-        return sb.toString()
     }
 
     private fun extractPdf(bytes: ByteArray, fileName: String): DocumentExtractResult {
