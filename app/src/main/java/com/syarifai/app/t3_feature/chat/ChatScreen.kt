@@ -69,6 +69,8 @@ import java.util.UUID
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
+    sessionId: String? = null,
+    isTemporary: Boolean = false,
     onNavigateToSettings: () -> Unit,
     vm: ChatViewModel = viewModel()
 ) {
@@ -83,6 +85,13 @@ fun ChatScreen(
     val attachments by vm.pendingAttachments.collectAsState()
     val lockState by vm.lockState.collectAsState()
     val activationStatus by vm.activationStatus.collectAsState()
+
+    LaunchedEffect(sessionId, isTemporary) {
+        when {
+            !sessionId.isNullOrBlank() -> vm.openSession(sessionId)
+            isTemporary -> vm.startNewChat(temporary = true)
+        }
+    }
 
     var input by remember { mutableStateOf("") }
     var showModelMenu by remember { mutableStateOf(false) }
