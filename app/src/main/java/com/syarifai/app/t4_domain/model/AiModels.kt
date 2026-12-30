@@ -46,5 +46,7 @@ data class ChatSession(
 @Serializable
 data class ProviderModelInfo(
     val id: String,
-    val displayName: String
+    val displayName: String,
+    val supportsVision: Boolean = false,
+    val supportsDocument: Boolean = false
 )

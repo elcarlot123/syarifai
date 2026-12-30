@@ -16,12 +16,13 @@ import com.syarifai.app.t4_domain.policy.ChatLockPolicy
 import com.syarifai.app.t4_domain.policy.ChatLockState
 import com.syarifai.app.t5_data.network.OpenAiCompatibleAdapter
 import com.syarifai.app.t5_data.network.ProviderConfig
-import com.syarifai.app.t5_data.network.ModelCapabilityRegistry
-import com.syarifai.app.t4_domain.model.ModelCapabilities
 import com.syarifai.app.t5_data.network.ProvisioningGateApi
 import com.syarifai.app.t5_data.security.AdminSessionStore
 import com.syarifai.app.t5_data.storage.ChatRepository
 import com.syarifai.app.t5_data.storage.AttachmentStorage
+import com.syarifai.app.t5_data.storage.DocumentTextExtractor
+import com.syarifai.app.t5_data.storage.DocumentExtractResult
+import com.syarifai.app.t4_domain.model.ModelCapabilities
 import android.net.Uri
 import com.syarifai.app.t5_data.storage.VoucherPrefsStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +41,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val attachmentStorage = AttachmentStorage(app)
     private val voucherStore = VoucherPrefsStore(app)
     private val adminStore = AdminSessionStore(app)
-    private val capabilityRegistry = ModelCapabilityRegistry()
     private val byokClient = OpenAiCompatibleAdapter(app.contentResolver)
     private val provisioningApi = ProvisioningGateApi()
 
@@ -168,8 +168,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 chatRepo.saveSession(baseSession)
                 val admin = adminStore.stateFlow.first()
                 // Unknown models are text-only until capabilities are explicitly verified.
-                val capabilities = capabilityRegistry.get("openai-compatible", baseSession.modelId)
-                    ?: ModelCapabilities(supportsText = true)
+                val capabilities = ModelCapabilities(supportsText = true, supportsImages = admin.supportsImages, supportsDocuments = admin.supportsDocuments)
+                val requestHistory = prepareDocumentContext(ChatRetryPolicy.requestHistory(baseSession, messageId), capabilities)
                 val replyResult = byokClient.send(
                     config = ProviderConfig(
                         baseUrl = admin.baseUrl,
@@ -177,7 +177,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         modelId = baseSession.modelId,
                         maxTokens = admin.tokenLimit
                     ),
-                    history = ChatRetryPolicy.requestHistory(baseSession, messageId),
+                    history = requestHistory,
                     capabilities = capabilities
                 )
                 replyResult.fold(
@@ -199,6 +199,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _isSending.value = false
             }
+        }
+    }
+
+    private suspend fun prepareDocumentContext(history: List<ChatMessage>, capabilities: ModelCapabilities): List<ChatMessage> {
+        return history.map { message ->
+            if (message.role != MessageRole.USER) return@map message
+            val docs = message.attachments.filterNot { it.mimeType.lowercase().startsWith("image/") }
+            if (docs.isEmpty()) return@map message
+            if (!capabilities.supportsDocuments) throw IllegalStateException("Model aktif tidak mendukung dokumen: ${docs.first().name}")
+            val extracted = docs.map { attachment ->
+                val mime = attachment.mimeType.ifBlank { when { attachment.name.endsWith(".pdf", true) -> "application/pdf"; attachment.name.endsWith(".docx", true) -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; else -> "text/plain" } }
+                when (val result = DocumentTextExtractor.extractFromUri(getApplication(), Uri.parse(attachment.uriString), mime, attachment.name)) {
+                    is DocumentExtractResult.Success -> "[Dokumen: ${attachment.name}]\\n${result.text}"
+                    is DocumentExtractResult.Failure -> throw IllegalStateException(result.reason)
+                }
+            }
+            message.copy(content = (listOf(message.content).filter { it.isNotBlank() } + extracted).joinToString("\\n\\n"), attachments = message.attachments.filter { it.mimeType.lowercase().startsWith("image/") })
         }
     }
 
