@@ -2,7 +2,7 @@ package com.syarifai.app.t5_data.storage
 
 import android.content.Context
 import android.net.Uri
-import android.util.Xml
+import org.xmlpull.v1.XmlPullParserFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -148,7 +148,10 @@ object DocumentTextExtractor {
 
     private fun parseDocxXml(xmlBytes: ByteArray): String {
         val sb = StringBuilder()
-        val parser = Xml.newPullParser()
+        val factory = XmlPullParserFactory.newInstance().apply {
+            isNamespaceAware = true
+        }
+        val parser = factory.newPullParser()
         parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
 
         var eventType = parser.eventType
