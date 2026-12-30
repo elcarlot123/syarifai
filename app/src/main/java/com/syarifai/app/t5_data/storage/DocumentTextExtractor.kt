@@ -171,7 +171,7 @@ object DocumentTextExtractor {
             when (node.localName ?: node.nodeName.substringAfter(':')) {
                 "t" -> out.append(node.textContent.orEmpty())
                 "tab" -> out.append('\t')
-                "br" -> out.append('\\n')
+                "br" -> out.append('\n')
                 else -> {
                     val children = node.childNodes
                     for (i in 0 until children.length) {
