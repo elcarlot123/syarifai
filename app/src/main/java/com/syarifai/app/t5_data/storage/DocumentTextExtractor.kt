@@ -232,9 +232,8 @@ object DocumentTextExtractor {
             val blockText = block.groupValues[1]
             literalRegex.findAll(blockText).forEach { lit ->
                 val unescaped = lit.groupValues[1]
-                    .replace("\(", "(")
-                    .replace("\)", ")")
-                    .replace("\\", "\")
+                    .replace("""\(""", "(") .replace("""\)""", ")")
+                    .replace("""\\""", "\\")
                 if (unescaped.isNotBlank()) {
                     out.append(unescaped).append(' ')
                 }
