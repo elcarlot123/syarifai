@@ -5,8 +5,10 @@ on:
   push:
     branches:
       - main
+      - fix/security-voucher-chat-feature-audit
     paths:
       - "app/**"
+      - "worker/**"
       - "gradle/**"
       - "*.gradle"
       - "*.gradle.kts"
@@ -60,6 +62,9 @@ jobs:
       # Generate it on the hosted runner, then use the requested ./gradlew command.
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9 --distribution-type bin
+
+      - name: Run chat retry and persistence unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Assemble Debug APK only
         run: ./gradlew :app:assembleDebug --no-daemon

@@ -9,14 +9,25 @@ import com.syarifai.app.t4_domain.model.ChatAttachment
 import com.syarifai.app.t4_domain.model.ChatMessage
 import com.syarifai.app.t4_domain.model.ChatSession
 import com.syarifai.app.t4_domain.model.MessageRole
+import com.syarifai.app.t4_domain.model.MessageDeliveryStatus
+import com.syarifai.app.t4_domain.policy.ChatRetryPolicy
 import com.syarifai.app.t4_domain.model.ProviderModelInfo
 import com.syarifai.app.t4_domain.policy.ChatLockPolicy
 import com.syarifai.app.t4_domain.policy.ChatLockState
-import com.syarifai.app.t5_data.network.DirectByokClient
-import com.syarifai.app.t5_data.network.ProviderModelFetcher
+import com.syarifai.app.t5_data.network.OpenAiCompatibleAdapter
+import com.syarifai.app.t5_data.network.AnthropicMessagesAdapter
+import com.syarifai.app.t5_data.network.ProviderAdapter
+import com.syarifai.app.t5_data.security.ProviderFormat
+import com.syarifai.app.t5_data.network.ProviderConfig
+import com.syarifai.app.t5_data.network.ProviderPayloadRules
 import com.syarifai.app.t5_data.network.ProvisioningGateApi
 import com.syarifai.app.t5_data.security.AdminSessionStore
 import com.syarifai.app.t5_data.storage.ChatRepository
+import com.syarifai.app.t5_data.storage.AttachmentStorage
+import com.syarifai.app.t5_data.storage.DocumentTextExtractor
+import com.syarifai.app.t5_data.storage.DocumentExtractResult
+import com.syarifai.app.t4_domain.model.ModelCapabilities
+import android.net.Uri
 import com.syarifai.app.t5_data.storage.VoucherPrefsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,10 +42,15 @@ import java.util.UUID
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private val chatRepo = ChatRepository(app)
+    private val attachmentStorage = AttachmentStorage(app)
     private val voucherStore = VoucherPrefsStore(app)
     private val adminStore = AdminSessionStore(app)
-    private val byokClient = DirectByokClient()
-    private val modelFetcher = ProviderModelFetcher()
+    private val openAiAdapter: ProviderAdapter = OpenAiCompatibleAdapter(app.contentResolver)
+    private val anthropicAdapter: ProviderAdapter = AnthropicMessagesAdapter(app.contentResolver)
+    private fun adapterFor(format: ProviderFormat): ProviderAdapter = when (format) {
+        ProviderFormat.OPENAI_COMPATIBLE -> openAiAdapter
+        ProviderFormat.ANTHROPIC_MESSAGES -> anthropicAdapter
+    }
     private val provisioningApi = ProvisioningGateApi()
 
     val sessions: StateFlow<List<ChatSession>> = chatRepo.sessionsFlow
@@ -74,8 +90,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val admin = adminStore.stateFlow.first()
             if (admin.apiKey.isBlank()) return@launch
-            modelFetcher.fetchModels(admin.baseUrl, admin.apiKey)
-                .onSuccess { if (it.isNotEmpty()) _models.value = it }
+            adapterFor(admin.providerFormat).fetchModels(
+                ProviderConfig(
+                    baseUrl = admin.baseUrl,
+                    apiKey = admin.apiKey,
+                    modelId = _currentSession.value.modelId,
+                    maxTokens = admin.tokenLimit
+                )
+            ).onSuccess { if (it.isNotEmpty()) _models.value = it }
         }
     }
 
@@ -99,23 +121,33 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addAttachment(attachment: ChatAttachment) {
-        _pendingAttachments.value = _pendingAttachments.value + attachment
+        runCatching {
+            attachmentStorage.import(Uri.parse(attachment.uriString), attachment.name)
+        }.onSuccess { stored ->
+            _pendingAttachments.value = _pendingAttachments.value + stored
+        }.onFailure {
+            _activationStatus.value = "Lampiran gagal diproses: ${it.message}"
+        }
     }
 
     fun removeAttachment(id: String) {
+        val removed = _pendingAttachments.value.firstOrNull { it.id == id }
         _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+        removed?.let(attachmentStorage::remove)
     }
 
     fun sendMessage(text: String) {
         val clean = text.trim()
-        if (clean.isEmpty() || _isSending.value) return
+        val selectedAttachments = _pendingAttachments.value
+        if ((clean.isEmpty() && selectedAttachments.isEmpty()) || _isSending.value) return
         if (lockState.value is ChatLockState.Locked) return
 
         val userMsg = ChatMessage(
             id = UUID.randomUUID().toString(),
             role = MessageRole.USER,
             content = clean,
-            attachments = _pendingAttachments.value
+            attachments = selectedAttachments,
+            deliveryStatus = MessageDeliveryStatus.SENDING
         )
         val updated = _currentSession.value.copy(
             title = if (_currentSession.value.messages.isEmpty()) clean.take(28) else _currentSession.value.title,
@@ -123,32 +155,101 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             updatedAtMs = System.currentTimeMillis()
         )
         _currentSession.value = updated
-        _pendingAttachments.value = emptyList()
         _isSending.value = true
+        deliverMessage(updated, userMsg.id, selectedAttachments)
+    }
 
+    fun retryMessage(messageId: String) {
+        if (_isSending.value || lockState.value is ChatLockState.Locked) return
+        val current = _currentSession.value
+        val target = current.messages.firstOrNull { it.id == messageId } ?: return
+        if (target.role != MessageRole.USER || target.deliveryStatus == MessageDeliveryStatus.SENT) return
+        val retrying = runCatching { ChatRetryPolicy.markSending(current, messageId) }.getOrNull() ?: return
+        _currentSession.value = retrying
+        _isSending.value = true
+        deliverMessage(retrying, messageId, emptyList())
+    }
+
+    private fun deliverMessage(baseSession: ChatSession, messageId: String, newlySelected: List<ChatAttachment>) {
         viewModelScope.launch {
-            val admin = adminStore.stateFlow.first()
-            val replyResult = byokClient.sendChatCompletion(
-                baseUrl = admin.baseUrl,
-                apiKey = admin.apiKey,
-                modelId = updated.modelId,
-                maxTokens = admin.tokenLimit,
-                history = updated.messages
-            )
-            val assistantText = replyResult.getOrElse { "Error: ${it.message}" }
-            val assistantMsg = ChatMessage(
-                id = UUID.randomUUID().toString(),
-                role = MessageRole.ASSISTANT,
-                content = assistantText
-            )
-            val finalSession = updated.copy(
-                messages = updated.messages + assistantMsg,
-                updatedAtMs = System.currentTimeMillis()
-            )
-            _currentSession.value = finalSession
-            chatRepo.saveSession(finalSession)
-            _isSending.value = false
+            try {
+                // Write-ahead persistence stores message ID and app-private attachment references before network I/O.
+                chatRepo.saveSession(baseSession)
+                val admin = adminStore.stateFlow.first()
+                // Unknown models are text-only until capabilities are explicitly verified.
+                val capabilities = ModelCapabilities(supportsText = true, supportsImages = admin.supportsImages, supportsDocuments = admin.supportsDocuments)
+                val requestHistory = prepareDocumentContext(ChatRetryPolicy.requestHistory(baseSession, messageId), capabilities)
+                val replyResult = adapterFor(admin.providerFormat).send(
+                    config = ProviderConfig(
+                        baseUrl = admin.baseUrl,
+                        apiKey = admin.apiKey,
+                        modelId = baseSession.modelId,
+                        maxTokens = admin.tokenLimit
+                    ),
+                    history = requestHistory,
+                    capabilities = capabilities
+                )
+                replyResult.fold(
+                    onSuccess = { assistantText ->
+                        val completed = ChatRetryPolicy.complete(
+                            baseSession, messageId, assistantText, UUID.randomUUID().toString()
+                        )
+                        if (_currentSession.value.id == baseSession.id) _currentSession.value = completed
+                        chatRepo.saveSession(completed)
+                        if (newlySelected.isNotEmpty()) {
+                            val sentIds = newlySelected.map { it.id }.toSet()
+                            _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id in sentIds }
+                        }
+                    },
+                    onFailure = { error -> persistFailure(baseSession, messageId, error.message) }
+                )
+            } catch (error: Exception) {
+                persistFailure(baseSession, messageId, error.message)
+            } finally {
+                _isSending.value = false
+            }
         }
+    }
+
+    private suspend fun prepareDocumentContext(
+        history: List<ChatMessage>,
+        capabilities: ModelCapabilities
+    ): List<ChatMessage> = history.map { message ->
+        if (message.role != MessageRole.USER) return@map message
+        val docs = message.attachments.filterNot { it.mimeType.lowercase().startsWith("image/") }
+        if (docs.isEmpty()) return@map message
+        if (!capabilities.supportsDocuments) {
+            throw IllegalStateException("Model aktif tidak mendukung dokumen: ${docs.first().name}")
+        }
+        val extracted = docs.map { attachment ->
+            val mime = attachment.mimeType.ifBlank {
+                when {
+                    attachment.name.endsWith(".pdf", true) -> "application/pdf"
+                    attachment.name.endsWith(".docx", true) -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    else -> "text/plain"
+                }
+            }
+            when (val result = DocumentTextExtractor.extractFromUri(
+                getApplication(), Uri.parse(attachment.uriString), mime, attachment.name
+            )) {
+                is DocumentExtractResult.Success -> attachment.name to result.text
+                is DocumentExtractResult.Failure -> throw IllegalStateException(result.reason)
+            }
+        }
+        message.copy(
+            content = ProviderPayloadRules.composeDocumentPrompt(message.content, extracted),
+            attachments = message.attachments.filter { it.mimeType.lowercase().startsWith("image/") }
+        )
+    }
+
+    private suspend fun persistFailure(baseSession: ChatSession, messageId: String, reason: String?) {
+        val failed = runCatching {
+            ChatRetryPolicy.markFailed(
+                baseSession, messageId, reason ?: "Kesalahan jaringan atau provider tidak diketahui."
+            )
+        }.getOrNull() ?: return
+        if (_currentSession.value.id == baseSession.id) _currentSession.value = failed
+        chatRepo.saveSession(failed)
     }
 
     fun togglePinCurrent() {

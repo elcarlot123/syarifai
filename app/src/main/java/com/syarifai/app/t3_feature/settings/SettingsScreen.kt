@@ -2,6 +2,7 @@ package com.syarifai.app.t3_feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -28,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.syarifai.app.t5_data.security.ProviderFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,6 +105,15 @@ fun SettingsScreen(
                 Text("Simpan Konfigurasi Provider")
             }
 
+            HorizontalDivider()
+            Text("Format & Capability Model Aktif", style = MaterialTheme.typography.titleSmall)
+            var formatMenu by remember { mutableStateOf(false) }
+            androidx.compose.material3.OutlinedButton(onClick = { formatMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("Format: ${state.providerFormat.name}") }
+            DropdownMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
+                ProviderFormat.values().forEach { format -> DropdownMenuItem(text = { Text(format.name) }, onClick = { vm.saveModelCapabilities(format, state.supportsImages, state.supportsDocuments); formatMenu = false }) }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Model mendukung gambar / vision"); Switch(checked = state.supportsImages, onCheckedChange = { vm.saveModelCapabilities(state.providerFormat, it, state.supportsDocuments) }) }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Model mendukung dokumen"); Switch(checked = state.supportsDocuments, onCheckedChange = { vm.saveModelCapabilities(state.providerFormat, state.supportsImages, it) }) }
             HorizontalDivider()
             Text("Verifikasi HMAC (challenge:nonce)", style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(

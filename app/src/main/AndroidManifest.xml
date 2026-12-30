@@ -4,6 +4,7 @@
     <!-- Network access for Client-Direct BYOK and remote provisioning. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Optional camera support for chat attachments. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -13,7 +14,7 @@
 
     <application
         android:name=".t1_entry.SyarifAiApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@drawable/logo"
         android:label="@string/app_name"
         android:roundIcon="@drawable/logo"
