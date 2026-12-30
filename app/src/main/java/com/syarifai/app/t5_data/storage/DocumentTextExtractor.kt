@@ -160,9 +160,8 @@ object DocumentTextExtractor {
 
         for (i in 0 until paragraphs.length) {
             val paragraph = paragraphs.item(i)
-            val textNodes = paragraph.childNodes
             appendDocxTextNodes(paragraph, sb)
-            if (i < paragraphs.length - 1) sb.append('\\n')
+            if (i < paragraphs.length - 1) sb.append('\n')
         }
         return sb.toString()
     }
@@ -171,7 +170,7 @@ object DocumentTextExtractor {
         if (node.nodeType == org.w3c.dom.Node.ELEMENT_NODE) {
             when (node.localName ?: node.nodeName.substringAfter(':')) {
                 "t" -> out.append(node.textContent.orEmpty())
-                "tab" -> out.append('\\t')
+                "tab" -> out.append('\t')
                 "br" -> out.append('\\n')
                 else -> {
                     val children = node.childNodes
