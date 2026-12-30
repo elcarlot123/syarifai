@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.syarifai.app.t4_domain.model.ChatMessage
 import com.syarifai.app.t4_domain.model.MessageRole
+import com.syarifai.app.t4_domain.model.MessageDeliveryStatus
 import coil.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -35,6 +37,7 @@ fun ChatMessageItem(
     message: ChatMessage,
     onShare: (String) -> Unit,
     onBranch: (ChatMessage) -> Unit,
+    onRetry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -74,6 +77,15 @@ fun ChatMessageItem(
                 SelectionContainer {
                     MathTextView(text = message.content)
                 }
+                if (isUser && message.deliveryStatus == MessageDeliveryStatus.FAILED) {
+                    Text(
+                        text = "Gagal dikirim: ${message.deliveryError ?: "Periksa koneksi lalu coba lagi."}",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else if (isUser && message.deliveryStatus == MessageDeliveryStatus.SENDING) {
+                    Text("Mengirim…", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
 
@@ -87,6 +99,11 @@ fun ChatMessageItem(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (isUser && message.deliveryStatus != MessageDeliveryStatus.SENT) {
+                IconButton(onClick = { onRetry(message.id) }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry pesan yang sama")
+                }
+            }
             IconButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }) {
                 Icon(Icons.Default.ContentCopy, contentDescription = "Salin")
             }

@@ -23,19 +23,24 @@ class AttachmentStorage(
         val extension = displayName.substringAfterLast('.', "").take(10)
             .filter { it.isLetterOrDigit() }.ifBlank { "bin" }
         val destination = File(root, "$id.$extension")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            destination.outputStream().use { output ->
-                val buffer = ByteArray(8192)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    require(total <= maxBytes) { "File melebihi batas 10 MiB." }
-                    output.write(buffer, 0, count)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                destination.outputStream().use { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= maxBytes) { "File melebihi batas 10 MiB." }
+                        output.write(buffer, 0, count)
+                    }
                 }
-            }
-        } ?: throw IllegalArgumentException("URI lampiran tidak dapat dibaca.")
+            } ?: throw IllegalArgumentException("URI lampiran tidak dapat dibaca.")
+        } catch (error: Exception) {
+            destination.delete()
+            throw error
+        }
         return ChatAttachment(
             id = id,
             name = displayName,

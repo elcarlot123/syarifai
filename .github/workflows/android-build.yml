@@ -63,6 +63,9 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9 --distribution-type bin
 
+      - name: Run chat retry and persistence unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Assemble Debug APK only
         run: ./gradlew :app:assembleDebug --no-daemon
 

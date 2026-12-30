@@ -225,7 +225,8 @@ fun ChatScreen(
                             },
                             onBranch = {
                                 vm.startNewChat(temporary = false)
-                            }
+                            },
+                            onRetry = vm::retryMessage
                         )
                     }
                 }

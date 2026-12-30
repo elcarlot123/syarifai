@@ -9,6 +9,8 @@ import com.syarifai.app.t4_domain.model.ChatAttachment
 import com.syarifai.app.t4_domain.model.ChatMessage
 import com.syarifai.app.t4_domain.model.ChatSession
 import com.syarifai.app.t4_domain.model.MessageRole
+import com.syarifai.app.t4_domain.model.MessageDeliveryStatus
+import com.syarifai.app.t4_domain.policy.ChatRetryPolicy
 import com.syarifai.app.t4_domain.model.ProviderModelInfo
 import com.syarifai.app.t4_domain.policy.ChatLockPolicy
 import com.syarifai.app.t4_domain.policy.ChatLockState
@@ -135,7 +137,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             id = UUID.randomUUID().toString(),
             role = MessageRole.USER,
             content = clean,
-            attachments = selectedAttachments
+            attachments = selectedAttachments,
+            deliveryStatus = MessageDeliveryStatus.SENDING
         )
         val updated = _currentSession.value.copy(
             title = if (_currentSession.value.messages.isEmpty()) clean.take(28) else _currentSession.value.title,
@@ -144,56 +147,69 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         )
         _currentSession.value = updated
         _isSending.value = true
+        deliverMessage(updated, userMsg.id, selectedAttachments)
+    }
 
+    fun retryMessage(messageId: String) {
+        if (_isSending.value || lockState.value is ChatLockState.Locked) return
+        val current = _currentSession.value
+        val target = current.messages.firstOrNull { it.id == messageId } ?: return
+        if (target.role != MessageRole.USER || target.deliveryStatus == MessageDeliveryStatus.SENT) return
+        val retrying = runCatching { ChatRetryPolicy.markSending(current, messageId) }.getOrNull() ?: return
+        _currentSession.value = retrying
+        _isSending.value = true
+        deliverMessage(retrying, messageId, emptyList())
+    }
+
+    private fun deliverMessage(baseSession: ChatSession, messageId: String, newlySelected: List<ChatAttachment>) {
         viewModelScope.launch {
             try {
-                // Save user content before network I/O so interruption cannot lose the message.
-                chatRepo.saveSession(updated)
+                // Write-ahead persistence stores message ID and app-private attachment references before network I/O.
+                chatRepo.saveSession(baseSession)
                 val admin = adminStore.stateFlow.first()
                 // Unknown models are text-only until capabilities are explicitly verified.
-                val capabilities = capabilityRegistry.get("openai-compatible", updated.modelId)
+                val capabilities = capabilityRegistry.get("openai-compatible", baseSession.modelId)
                     ?: ModelCapabilities(supportsText = true)
                 val replyResult = byokClient.send(
                     config = ProviderConfig(
                         baseUrl = admin.baseUrl,
                         apiKey = admin.apiKey,
-                        modelId = updated.modelId,
+                        modelId = baseSession.modelId,
                         maxTokens = admin.tokenLimit
                     ),
-                    history = updated.messages,
+                    history = ChatRetryPolicy.requestHistory(baseSession, messageId),
                     capabilities = capabilities
                 )
                 replyResult.fold(
                     onSuccess = { assistantText ->
-                        val finalSession = updated.copy(
-                            messages = updated.messages + ChatMessage(
-                                id = UUID.randomUUID().toString(),
-                                role = MessageRole.ASSISTANT,
-                                content = assistantText
-                            ),
-                            updatedAtMs = System.currentTimeMillis()
+                        val completed = ChatRetryPolicy.complete(
+                            baseSession, messageId, assistantText, UUID.randomUUID().toString()
                         )
-                        _currentSession.value = finalSession
-                        chatRepo.saveSession(finalSession)
-                        _pendingAttachments.value = emptyList()
+                        if (_currentSession.value.id == baseSession.id) _currentSession.value = completed
+                        chatRepo.saveSession(completed)
+                        if (newlySelected.isNotEmpty()) {
+                            val sentIds = newlySelected.map { it.id }.toSet()
+                            _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id in sentIds }
+                        }
                     },
-                    onFailure = { error ->
-                        val failed = updated.copy(
-                            messages = updated.messages + ChatMessage(
-                                id = UUID.randomUUID().toString(),
-                                role = MessageRole.ASSISTANT,
-                                content = "Pengiriman gagal: ${error.message ?: "kesalahan tidak diketahui"}. Lampiran tetap tersedia untuk dicoba kembali."
-                            ),
-                            updatedAtMs = System.currentTimeMillis()
-                        )
-                        _currentSession.value = failed
-                        chatRepo.saveSession(failed)
-                    }
+                    onFailure = { error -> persistFailure(baseSession, messageId, error.message) }
                 )
+            } catch (error: Exception) {
+                persistFailure(baseSession, messageId, error.message)
             } finally {
                 _isSending.value = false
             }
         }
+    }
+
+    private suspend fun persistFailure(baseSession: ChatSession, messageId: String, reason: String?) {
+        val failed = runCatching {
+            ChatRetryPolicy.markFailed(
+                baseSession, messageId, reason ?: "Kesalahan jaringan atau provider tidak diketahui."
+            )
+        }.getOrNull() ?: return
+        if (_currentSession.value.id == baseSession.id) _currentSession.value = failed
+        chatRepo.saveSession(failed)
     }
 
     fun togglePinCurrent() {

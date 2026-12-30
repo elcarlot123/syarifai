@@ -18,12 +18,17 @@ data class ChatAttachment(
 )
 
 @Serializable
+enum class MessageDeliveryStatus { SENDING, SENT, FAILED }
+
+@Serializable
 data class ChatMessage(
     val id: String,
     val role: MessageRole,
     val content: String,
     val timestampMs: Long = System.currentTimeMillis(),
-    val attachments: List<ChatAttachment> = emptyList()
+    val attachments: List<ChatAttachment> = emptyList(),
+    val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
+    val deliveryError: String? = null
 )
 
 @Serializable
